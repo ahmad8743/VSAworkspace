@@ -117,6 +117,7 @@ class LoggerConfig(BaseConfig):
 
     project_name: str = None
     entity: str = None
+    group: str = None
     
 
 class TrainConfig(BaseConfig):
@@ -124,6 +125,7 @@ class TrainConfig(BaseConfig):
     model: ModelConfig
     logger: LoggerConfig = LoggerConfig()
 
+    max_parameters: int = None
     max_epochs: int = 100
     loss_type: Literal["ce", "mse", "ce_embed"] = "ce"
     input_type: Literal["discrete", "continuous"] = "discrete"

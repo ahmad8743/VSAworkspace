@@ -128,6 +128,55 @@ class HRRUnbinding(nn.Module):
 
         return out
 
+
+class MQARAssociativeHRRMixer(nn.Module):
+    """Build one HRR memory from MQAR's key-value prefix and query its suffix."""
+
+    def __init__(
+        self,
+        d_model: int,
+        num_kv_pairs: int,
+        num_passes: int = 1,
+        layer_idx: int = None,
+        **kwargs,
+    ):
+        super().__init__()
+        if num_kv_pairs <= 0 or num_passes <= 0:
+            raise ValueError("num_kv_pairs and num_passes must be positive")
+
+        self.prefix_length = 2 * num_kv_pairs * num_passes
+        self.binding = HRRBinding()
+        self.unbinding = HRRUnbinding()
+
+    @staticmethod
+    def _unitary(x):
+        spectrum = torch.fft.rfft(x, dim=-1)
+        spectrum = spectrum / spectrum.abs().clamp_min(1e-6)
+        return torch.fft.irfft(spectrum, n=x.shape[-1], dim=-1)
+
+    def forward(self, x):
+        if x.shape[1] <= self.prefix_length:
+            raise ValueError(
+                "MQAR input must contain the configured key-value prefix "
+                "and at least one query position"
+            )
+
+        batch_size, _, d_model = x.shape
+        pairs = x[:, : self.prefix_length].reshape(
+            batch_size, -1, 2, d_model
+        )
+        keys = self._unitary(pairs[:, :, 0, :])
+        values = pairs[:, :, 1, :]
+        memory = self.binding(keys, values).sum(dim=1, keepdim=True)
+
+        queries = self._unitary(x[:, self.prefix_length :, :])
+        retrieved = self.unbinding(memory, queries)
+        return torch.cat(
+            (torch.zeros_like(x[:, : self.prefix_length, :]), retrieved),
+            dim=1,
+        )
+
+
 class HRROctonionBinding(nn.Module):
     def __init__(self):
         super().__init__()

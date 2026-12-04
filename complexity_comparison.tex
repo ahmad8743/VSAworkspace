@@ -1,0 +1,127 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=0.7in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,booktabs}
+\usepackage{enumitem}
+\usepackage{microtype}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist[description]{font=\normalfont\bfseries,leftmargin=0pt,
+  labelindent=0pt,itemsep=2pt,parsep=0pt,topsep=3pt}
+\newcommand{\bigO}[1]{\mathcal{O}\!\left(#1\right)}
+\newcommand{\method}[1]{\par\medskip{\large\bfseries #1}\par\smallskip}
+
+\begin{document}
+
+{\LARGE\bfseries Time and Space Complexity of Sequence Mixers\par}
+
+Assume batch size $B=1$ and one head, with $N$ token embeddings and
+$D$ components per embedding; the octonion mixer requires $D$ to be
+divisible by eight.
+The bounds cover one mixer forward pass at fixed numerical precision,
+excluding the surrounding embedding tables, MLP, gradients, and optimizer
+state.
+Activation memory holds intermediate tensors, while parameter memory
+holds learned weights and biases.
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Method}
+& \shortstack{\textbf{Mixing time}\\\textbf{only}}
+& \shortstack{\textbf{Total time}\\\textbf{with projections}}
+& \shortstack{\textbf{Activation}\\\textbf{memory}}
+& \shortstack{\textbf{Parameter}\\\textbf{memory}} \\
+\midrule
+MHA
+& $\bigO{N^2D}$
+& $\bigO{ND^2+N^2D}$
+& $\bigO{ND+N^2}$
+& $\bigO{D^2}$ \\
+HRRformer
+& $\bigO{ND\log D}$
+& $\bigO{ND^2+ND\log D}$
+& $\bigO{ND}$
+& $\bigO{D^2}$ \\
+Octonion mixer
+& $\bigO{ND}$
+& $\bigO{ND^2}$
+& $\bigO{ND}$
+& $\bigO{D^2}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\method{MHA}
+\begin{description}
+\item[Mixing time.]
+Forming $QK^{\mathsf T}$ computes $N^2$ dot products of length $D$,
+and multiplying the resulting $N\times N$ attention matrix by $V$
+adds another $N^2D$ multiplications, giving $\bigO{N^2D}$ time.
+\item[Total time.]
+The query, key, value, and output projections each multiply $N$ length-$D$
+embeddings by a $D\times D$ matrix, adding $4ND^2$ multiplications to
+the attention products and giving $\bigO{ND^2+N^2D}$ time.
+\item[Activation memory.]
+The projected embeddings contain $ND$ entries per tensor and the
+attention matrices contain $N^2$ entries each, giving
+$\bigO{ND+N^2}$ memory.
+\item[Parameter memory.]
+The projections contain $4D^2$ learned weights plus $4D$ default bias
+values, giving $\bigO{D^2}$ memory.
+\end{description}
+
+\method{HRRformer}
+\begin{description}
+\item[Mixing time.]
+Binding and unbinding across $N$ embeddings use length-$D$ FFTs costing
+$\bigO{D\log D}$ each and elementwise spectral products costing
+$\bigO{D}$ each, giving $\bigO{ND\log D}$ time overall.
+\item[Total time.]
+Four dense projections contribute $4ND^2$ multiplications across the
+$N$ embeddings, which combine with FFT mixing to give
+$\bigO{ND^2+ND\log D}$ time.
+\item[Activation memory.]
+Projected embeddings, bound vectors, retrieved vectors, and FFT buffers
+each scale with $ND$, while summing the bindings produces a memory vector
+of only $D$ entries, giving $\bigO{ND}$ memory.
+\item[Parameter memory.]
+Four bias-free $D\times D$ projection matrices contain $4D^2$ learned
+weights and FFT binding adds no learned weights, giving $\bigO{D^2}$
+memory.
+\end{description}
+
+\method{Octonion mixer}
+\begin{description}
+\item[Mixing time.]
+Each embedding contains $D/8$ blocks whose binding and unbinding use
+fixed $8\times8\times8$ tensor contractions, so $N(D/8)$ constant-size
+operations and the summation into memory give $\bigO{ND}$ time.
+\item[Total time.]
+Four dense projections contribute $4ND^2$ multiplications across the
+$N$ embeddings, giving $\bigO{ND^2+ND}=\bigO{ND^2}$ total time.
+\item[Activation memory.]
+The token vectors and block-contraction intermediates scale with $ND$
+and the bundled memory contains $D$ entries, giving $\bigO{ND}$ memory.
+\item[Parameter memory.]
+Four bias-free $D\times D$ projection matrices contain $4D^2$ learned
+weights, giving $\bigO{D^2}$ memory, while the fixed binding tensors
+have constant size and are stored as buffers.
+\end{description}
+
+\medskip
+{\footnotesize
+\textbf{Implementation scope.}
+These bounds describe \texttt{MHA}, \texttt{HRRFormerMixer}, and
+\texttt{HRRFormerOctonionMixer} in \texttt{zoology/zoology/mixers};
+MHA applies a causal mask, both HRR variants sum over the full sequence,
+and the octonion mixer returns before its cosine-weighting code.
+}
+
+\end{document}

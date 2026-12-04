@@ -114,6 +114,15 @@ class Trainer:
                 preds = logits.argmax(dim=-1)
                 return loss, preds
 
+    def _broadcast_num_kv_pairs(self, slices):
+        """Tell mixers that need it (e.g. RestrictedMHA) how many kv pairs this batch has."""
+        if not slices or "num_kv_pairs" not in slices[0]:
+            return
+        n = slices[0]["num_kv_pairs"] * slices[0].get("num_passes", 1)
+        for m in self.model.modules():
+            if hasattr(m, "set_num_kv_pairs"):
+                m.set_num_kv_pairs(n)
+
     def train_epoch(self, epoch_idx: int):
         self.model.train()
         iterator = tqdm(
@@ -124,6 +133,7 @@ class Trainer:
 
         for inputs, targets, slices in iterator:
             inputs, targets = inputs.to(self.device), targets.to(self.device)
+            self._broadcast_num_kv_pairs(slices)
             self.optimizer.zero_grad()
 
             loss, preds = self.compute_loss(inputs, targets)
@@ -155,6 +165,7 @@ class Trainer:
         ) as iterator:
             for inputs, targets, slices in self.test_dataloader:
                 inputs, targets = inputs.to(self.device), targets.to(self.device)
+                self._broadcast_num_kv_pairs(slices)
                 loss, preds = self.compute_loss(inputs, targets)
                 test_loss += loss / len(self.test_dataloader)
                 results.extend(compute_metrics(preds.cpu(), targets.cpu(), slices))
