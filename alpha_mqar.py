@@ -1,18 +1,17 @@
-"""MQAR sweep: MHA / HRR / Octonion, each with and without given alphas.
+"""MQAR follow-up runs for the semester overview (8 runs).
 
-One launch runs two experiments (see EXPERIMENTS.md):
+Already in W&B: MHA / HRR / Octonion x {no alphas, given alphas} at N=64,
+M=4, 10M parameters, lr 1e-4. All alpha runs reached 100%; no-alpha HRR and
+Octonion failed. These runs answer two follow-up questions:
 
-  main      Current setting (N=64, M=4, 10M parameter budget), all 6
-            architecture/alpha configs x 3 learning rates x 3 seeds.
-            Runs already finished are skipped (see ALREADY_RUN).
-  capacity  Alpha runs only, smaller budgets x more kv pairs, to get off the
-            100% ceiling and compare retrieval between mechanisms.
+  lrcheck   Do no-alpha HRR and Octonion still fail at a 10x higher learning
+            rate? (Rules out lr 1e-4 as the reason.)
+  capacity  With given alphas, do the mechanisms differ once the model is
+            small (100k parameters) and has to hold many pairs (M=16)?
 
 Launch from the zoology/ folder:
-    python -m zoology.launch ../alpha_mqar.py        (add -p to run in parallel)
+    python -m zoology.launch ../alpha_mqar.py
 """
-import itertools
-
 from zoology.config import (
     TrainConfig,
     ModelConfig,
@@ -31,28 +30,19 @@ WANDB_GROUP = "alpha_mqar_parammatched"
 BATCH_SIZE = 16
 MAX_EPOCHS = 10
 
-# --- main: the alpha vs. no-alpha comparison at the current setting ---------
-MAIN_MAX_PARAMETERS = 10_000_000
-MAIN_NUM_KV_PAIRS = 4
-MAIN_LEARNING_RATES = [1e-4, 3e-4, 1e-3]
-# Seed 123 is Zoology's default, so it is the seed the earlier runs used.
-# Each seed sets both the model and the data seed, so all architectures see
-# the same data for a given seed.
-MAIN_SEEDS = [123, 124, 125]
-
-# (learning_rate, seed) pairs already in W&B, skipped here.
-#   1e-4 / 123:  the first 6 runs.
-# If the 3e-4 and 1e-3 runs from the previous launch finished, add
-# (3e-4, 123) and (1e-3, 123) so they are not repeated.
-ALREADY_RUN = {(1e-4, 123)}
-
-# --- capacity: alpha runs only, budget x kv pairs ----------------------------
-CAPACITY_MAX_PARAMETERS = [100_000, 300_000, 1_000_000, 3_000_000]
-CAPACITY_NUM_KV_PAIRS = [4, 8, 16]  # 4 * M <= INPUT_SEQ_LEN, so at most 16
-CAPACITY_LEARNING_RATES = [1e-4, 1e-3]
-CAPACITY_SEEDS = [123]
-
-RUN_EXPERIMENTS = ["main", "capacity"]
+# (experiment, architecture, alpha mode, max parameters, kv pairs, learning rate)
+RUNS = [
+    # Drop these two if the earlier 3e-4 / 1e-3 runs already answered it.
+    ("lrcheck", "HRR", "none", 10_000_000, 4, 1e-3),
+    ("lrcheck", "Octonion", "none", 10_000_000, 4, 1e-3),
+] + [
+    ("capacity", name, "given", 100_000, num_kv_pairs, 1e-3)
+    for name in ["MHA", "HRR", "Octonion"]
+    for num_kv_pairs in [4, 16]  # 4 * M <= INPUT_SEQ_LEN, so at most 16
+]
+# Zoology's default seed, which the earlier runs used too. It sets both the
+# model and the data seed.
+SEED = 123
 
 # "none":  the mixer finds keys, values and queries on its own.
 # "given": the mixer is told the true MQAR layout (alpha_k = even positions
@@ -175,26 +165,12 @@ def make_config(experiment, architecture, alpha_mode, max_parameters, num_kv_pai
     )
 
 
+_BY_NAME = {architecture["name"]: architecture for architecture in ARCHITECTURES}
+
 configs = []
-
-if "main" in RUN_EXPERIMENTS:
-    for architecture, alpha_mode, learning_rate, seed in itertools.product(
-        ARCHITECTURES, ["none", "given"], MAIN_LEARNING_RATES, MAIN_SEEDS
-    ):
-        if (learning_rate, seed) in ALREADY_RUN:
-            continue
-        configs.append(make_config(
-            "main", architecture, alpha_mode, MAIN_MAX_PARAMETERS,
-            MAIN_NUM_KV_PAIRS, learning_rate, seed,
-        ))
-
-if "capacity" in RUN_EXPERIMENTS:
-    for architecture, max_parameters, num_kv_pairs, learning_rate, seed in itertools.product(
-        ARCHITECTURES, CAPACITY_MAX_PARAMETERS, CAPACITY_NUM_KV_PAIRS,
-        CAPACITY_LEARNING_RATES, CAPACITY_SEEDS,
-    ):
-        assert 4 * num_kv_pairs <= INPUT_SEQ_LEN, "MQAR needs 4 * M <= sequence length"
-        configs.append(make_config(
-            "capacity", architecture, "given", max_parameters,
-            num_kv_pairs, learning_rate, seed,
-        ))
+for experiment, name, alpha_mode, max_parameters, num_kv_pairs, learning_rate in RUNS:
+    assert 4 * num_kv_pairs <= INPUT_SEQ_LEN, "MQAR needs 4 * M <= sequence length"
+    configs.append(make_config(
+        experiment, _BY_NAME[name], alpha_mode, max_parameters,
+        num_kv_pairs, learning_rate, SEED,
+    ))
