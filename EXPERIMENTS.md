@@ -8,7 +8,7 @@ On Zoology's MQAR task, separate two questions that the original plan mixed toge
 
 The core experiment is a 3 × 3 grid: *who builds the associations* × *how they are retrieved*.
 
-**Comparisons are parameter-matched.** Each run is given a maximum parameter count (`MAX_PARAMETERS`), and each architecture picks the largest `d_model` that fits that budget (`largest_width_under_budget` in `hrrformer_mqar.py`). We never fix `d_model` across architectures. Alphas add no parameters, so `alpha` and `noalpha` variants of a mechanism get the same width.
+**Comparisons are parameter-matched.** Each run is given a maximum parameter count (`MAX_PARAMETERS`), and each architecture picks the largest `d_model` that fits that budget (`largest_width_under_budget` in the launch file). We never fix `d_model` across architectures. Alphas add no parameters, so `alpha` and `noalpha` variants of a mechanism get the same width.
 
 ## Instructions for the implementing agent
 Inspect the repository, launch scripts, mixers, MQAR generator, configs and W&B logging before editing. Map the labels below to classes and verify them; do not assume flags or class names. Recover existing comparable runs before scheduling duplicates. Write one configurable launcher with experiment selection, seed selection, dry-run, skip-completed and unique run names. Do not launch any grid until the dry-run and smoke tests pass. Preserve existing implementations; put new variants in new classes. Report missing implementations or infeasible settings instead of substituting.
@@ -63,7 +63,7 @@ Each mechanism runs twice: without alphas (it must find keys, values and queries
 
 Plus one `hrr_original` run (best learning rate, seed 0) as the documented negative.
 
-Implemented in `hrrformer_mqar.py` (`ALPHA_MODES = ["none", "given"]`). Run names contain `alpha` or `noalpha`, and W&B runs are tagged `alpha`/`noalpha` plus the mechanism name. Parameter formulas were checked against instantiated models for all six configs.
+Implemented in `alpha_mqar.py` (`ALPHA_MODES = ["none", "given"]`). Run names contain `alpha` or `noalpha`, and W&B runs are tagged `alpha`/`noalpha` plus the mechanism name. Parameter formulas were checked against instantiated models for all six configs.
 
 **Runs:** 6 cells × 3 learning rates (seed 0) + 6 × 2 more seeds at the best rate + 1 = **31 runs**.
 
