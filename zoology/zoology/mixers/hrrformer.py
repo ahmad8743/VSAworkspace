@@ -97,6 +97,26 @@ P = np.array([P1, P2, P3, P4, P5, P6, P7, P8])
 P_TENSOR = torch.tensor(P, dtype=torch.float32)
 
 
+# ---------------------------------------------------------------------------
+# Given alphas: the true MQAR layout, alpha_k = {0, 2, ..., 2D-2},
+# alpha_v = {1, 3, ..., 2D-1}, alpha_q = {2D, ..., N-1}, where D is the number of
+# kv pairs (times num_passes). With alphas=True a mixer binds only the true
+# (key, value) pairs and writes output only at query positions. Projections and
+# everything else are unchanged, so alpha vs. no-alpha differ in this alone.
+# ---------------------------------------------------------------------------
+def _given_alpha_memory(binding, k, v, n_kv):
+    """Bundle bind(k at 2j, v at 2j+1) for j < n_kv. k, v: [B, H, T, Dh]."""
+    p = 2 * n_kv
+    return binding(k[..., 0:p:2, :], v[..., 1:p:2, :]).sum(dim=-2, keepdim=True)
+
+
+def _given_alpha_query_mask(out, n_kv):
+    """Zero everything outside alpha_q (positions < 2 * n_kv). out: [B, H, T, Dh]."""
+    T = out.shape[-2]
+    keep = torch.arange(T, device=out.device) >= 2 * n_kv
+    return out * keep[:, None].to(out.dtype)
+
+
 class HRRBinding(nn.Module):
     def forward(self, x, y):
         # x, y: (..., D)
@@ -385,6 +405,9 @@ class HRRFormerOctonionMixer(nn.Module):
         d_model: int,
         num_heads: int = 1,
         dropout: float = 0.0,
+        alphas: bool = False,
+        num_kv_pairs: int = None,
+        num_passes: int = 1,
         layer_idx: int = None,
         **kwargs
     ):
@@ -396,6 +419,9 @@ class HRRFormerOctonionMixer(nn.Module):
         self.num_heads = num_heads
         self.head_dim = d_model // num_heads
         self.layer_idx = layer_idx
+        # Given alphas (true MQAR layout); see _given_alpha_memory.
+        self.alphas = alphas
+        self.n_kv = None if num_kv_pairs is None else num_kv_pairs * num_passes
 
         self.query = nn.Linear(
             d_model,
@@ -423,6 +449,10 @@ class HRRFormerOctonionMixer(nn.Module):
 
         self.binding = HRROctonionBinding()
         self.unbinding = HRROctonionUnbinding()
+
+    def set_num_kv_pairs(self, n: int):
+        """Total kv pairs in the context (num_kv_pairs * num_passes)."""
+        self.n_kv = int(n)
 
     def split_heads(self, x):
 
@@ -475,7 +505,11 @@ class HRRFormerOctonionMixer(nn.Module):
         # bundle associations
         # -------------------------
 
-        memory = bound.sum(dim=-2, keepdim=True)
+        if self.alphas:
+            assert self.n_kv is not None, "alphas=True needs num_kv_pairs or set_num_kv_pairs()"
+            memory = _given_alpha_memory(self.binding, k, v, self.n_kv)
+        else:
+            memory = bound.sum(dim=-2, keepdim=True)
 
         # [B, H, 1, Dh]
 
@@ -484,6 +518,8 @@ class HRRFormerOctonionMixer(nn.Module):
         # -------------------------
 
         vp = self.unbinding(memory,q)
+        if self.alphas:
+            vp = _given_alpha_query_mask(vp, self.n_kv)
         vp = self.merge_heads(vp)
         return self.output(vp)
 
@@ -531,6 +567,9 @@ class MyHRRFormerMixer(nn.Module):
         d_model: int,
         num_heads: int = 1,
         dropout: float = 0.0,
+        alphas: bool = False,
+        num_kv_pairs: int = None,
+        num_passes: int = 1,
         layer_idx: int = None,
         **kwargs
     ):
@@ -542,6 +581,9 @@ class MyHRRFormerMixer(nn.Module):
         self.num_heads = num_heads
         self.head_dim = d_model // num_heads
         self.layer_idx = layer_idx
+        # Given alphas (true MQAR layout); see _given_alpha_memory.
+        self.alphas = alphas
+        self.n_kv = None if num_kv_pairs is None else num_kv_pairs * num_passes
 
         self.query = nn.Linear(
             d_model,
@@ -569,6 +611,10 @@ class MyHRRFormerMixer(nn.Module):
 
         self.binding = HRRBinding()
         self.unbinding = HRRUnbinding()
+
+    def set_num_kv_pairs(self, n: int):
+        """Total kv pairs in the context (num_kv_pairs * num_passes)."""
+        self.n_kv = int(n)
 
     def split_heads(self, x):
 
@@ -621,7 +667,11 @@ class MyHRRFormerMixer(nn.Module):
         # bundle associations
         # -------------------------
 
-        memory = bound.sum(dim=-2, keepdim=True)
+        if self.alphas:
+            assert self.n_kv is not None, "alphas=True needs num_kv_pairs or set_num_kv_pairs()"
+            memory = _given_alpha_memory(self.binding, k, v, self.n_kv)
+        else:
+            memory = bound.sum(dim=-2, keepdim=True)
 
         # [B, H, 1, Dh]
 
@@ -630,6 +680,8 @@ class MyHRRFormerMixer(nn.Module):
         # -------------------------
 
         vp = self.unbinding(memory,q)
+        if self.alphas:
+            vp = _given_alpha_query_mask(vp, self.n_kv)
         vp = self.merge_heads(vp)
         return self.output(vp)
 

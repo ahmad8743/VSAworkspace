@@ -18,6 +18,7 @@ class WandbLogger:
             entity=config.logger.entity,
             project=config.logger.project_name,
             group=config.logger.group or config.launch_id,
+            tags=config.logger.tags,
         )
         # wandb.run.log_code(
         #     root=str(Path(__file__).parent.parent),

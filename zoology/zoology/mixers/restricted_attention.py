@@ -75,6 +75,7 @@ class RestrictedMHA(nn.Module):
         pairing: str = "next",
         partition: bool = True,
         noise: float = 0.0,
+        given_alphas: bool = False,
         score_init_std: float = 0.01,
         bias: bool = True,
         dropout: float = 0.0,
@@ -94,6 +95,9 @@ class RestrictedMHA(nn.Module):
         self.pairing = pairing
         self.partition = partition
         self.noise = noise
+        # given_alphas: use the true MQAR layout instead of learning it. No score
+        # parameters, so the parameter count equals plain MHA's.
+        self.given_alphas = given_alphas
         self.dropout_p = dropout
         self.n_kv = None if num_kv_pairs is None else num_kv_pairs * num_passes
 
@@ -103,10 +107,11 @@ class RestrictedMHA(nn.Module):
         # Learned positional scores; selectors are top-L of these. With
         # partition=True, alpha_q is the complement of alpha_k + alpha_v (weight
         # N - 2D automatically), so it needs no scores of its own.
-        if not partition:
-            self.s_q = nn.Parameter(score_init_std * torch.randn(max_seq_len))
-        self.s_k = nn.Parameter(score_init_std * torch.randn(max_seq_len))
-        self.s_v = nn.Parameter(score_init_std * torch.randn(max_seq_len))
+        if not given_alphas:
+            if not partition:
+                self.s_q = nn.Parameter(score_init_std * torch.randn(max_seq_len))
+            self.s_k = nn.Parameter(score_init_std * torch.randn(max_seq_len))
+            self.s_v = nn.Parameter(score_init_std * torch.randn(max_seq_len))
 
     def set_num_kv_pairs(self, n: int):
         """Total kv pairs in the context (num_kv_pairs * num_passes)."""
@@ -117,6 +122,11 @@ class RestrictedMHA(nn.Module):
         assert D is not None, "RestrictedMHA: number of kv pairs unknown; call set_num_kv_pairs()"
         M = N - 2 * D
         assert M >= 0 and N <= self.max_seq_len, f"bad sizes: N={N}, D={D}, max={self.max_seq_len}"
+        if self.given_alphas:
+            pos = torch.arange(N, device=self.Wqkv.weight.device)
+            a_k = ((pos < 2 * D) & (pos % 2 == 0)).float()
+            a_v = ((pos < 2 * D) & (pos % 2 == 1)).float()
+            return 1.0 - a_k - a_v, a_k, a_v
         def scores(p):
             p = p[:N]
             if self.training and self.noise > 0:  # Gumbel perturbation = exploration

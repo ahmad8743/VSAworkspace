@@ -118,6 +118,7 @@ class LoggerConfig(BaseConfig):
     project_name: str = None
     entity: str = None
     group: str = None
+    tags: List[str] = None
     
 
 class TrainConfig(BaseConfig):
