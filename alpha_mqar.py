@@ -19,7 +19,8 @@ MAX_PARAMETERS = 10_000_000
 WANDB_GROUP = "alpha_mqar_parammatched"
 BATCH_SIZE = 16
 
-LEARNING_RATES = [1e-4]
+# 1e-4 already run (6 runs in W&B); these add the other two.
+LEARNING_RATES = [3e-4, 1e-3]
 
 # "none":  the mixer finds keys, values and queries on its own.
 # "given": the mixer is told the true MQAR layout (alpha_k = even positions
